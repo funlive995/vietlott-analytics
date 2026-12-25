@@ -6,7 +6,8 @@ import streamlit as st
 from optimizer import (
     walk_forward_backtest, generate_portfolio,
     theoretical_jackpot_probability, portfolio_coverage,
-    make_disjoint_portfolio, monte_carlo_portfolio_comparison, bias_diagnostics
+    make_disjoint_portfolio, monte_carlo_portfolio_comparison, bias_diagnostics,
+    generate_recent_portfolio, recent_window_analysis, recent_window_backtest
 )
 
 DATA_URL = "https://raw.githubusercontent.com/vietvudanh/vietlott-data/main/data/power645.jsonl"
@@ -79,11 +80,15 @@ with tab2:
     st.subheader("Danh mục vé theo ngân sách")
     budget = st.number_input("Ngân sách mỗi kỳ (đồng)", min_value=10000, max_value=1000000,
                              value=50000, step=10000)
-    strategy = st.radio("Chiến lược", ["Đồng đều / không giả định bias", "Thử nghiệm theo tần suất (không chứng minh lợi thế)"],
+    strategy = st.radio("Chiến lược", ["Đồng đều / không giả định bias", "Thử nghiệm theo tần suất (không chứng minh lợi thế)",
+                                     "Recent 30 Draws"],
                         horizontal=True)
     if st.button("Tạo danh mục vé", type="primary"):
         mode = "frequency_experimental" if strategy.startswith("Thử nghiệm") else "diversified"
-        portfolio = generate_portfolio(df["numbers"].tolist(), int(budget), strategy=mode)
+        if strategy == "Recent 30 Draws":
+            portfolio = generate_recent_portfolio(df["numbers"].tolist(), int(budget))
+        else:
+            portfolio = generate_portfolio(df["numbers"].tolist(), int(budget), strategy=mode)
         st.session_state["portfolio"] = portfolio
     if "portfolio" in st.session_state:
         portfolio = st.session_state["portfolio"]
@@ -98,8 +103,27 @@ with tab2:
         st.download_button("Tải danh mục CSV",
                            portfolio[["Vé", "Số"]].to_csv(index=False).encode("utf-8-sig"),
                            "mega645_portfolio.csv", "text/csv")
-        st.caption("Hai chiến lược có cùng xác suất Jackpot lý thuyết nếu kết quả quay công bằng và các vé đều khác nhau.")
+        st.caption("Các chiến lược có cùng xác suất Jackpot lý thuyết nếu kết quả quay công bằng và các vé đều khác nhau.")
     st.warning("Không có chiến lược nào được đảm bảo thắng. Chỉ chi tiêu số tiền có thể mất.")
+
+    if strategy == "Recent 30 Draws":
+        st.subheader("Đánh giá 30 kỳ gần nhất")
+        history = df["numbers"].tolist()
+        st.caption(f"Cửa sổ: {df.date.iloc[-30]} → {df.date.iloc[-1]}")
+        numbers, shape, observed, expected, p_value = recent_window_analysis(history)
+        st.bar_chart(numbers.set_index("Số")[["30 kỳ"]])
+        st.dataframe(numbers.sort_values("30 kỳ", ascending=False), hide_index=True, use_container_width=True)
+        st.dataframe(shape, hide_index=True, use_container_width=True)
+        st.write(f"Độ lệch chuẩn tần suất: **{observed:.2f}** (quay công bằng trung bình {expected:.2f}), "
+                 f"p-value mô phỏng **{p_value:.3f}**.")
+        if st.button("Backtest Recent 30 Draws"):
+            with st.spinner("Đang kiểm định..."):
+                r = recent_window_backtest(history, n_lines=int(budget // 10000))
+            a, b, c = st.columns(3)
+            a.metric("Delta log-score vs uniform", f"{r['delta']:.5f}", f"z = {r['z']:.2f}", delta_color="off")
+            b.metric("Kỳ có vé trúng ≥3 số (mô hình)", f"{r['hit_model']:.2%}")
+            c.metric("Cùng cách tạo, trọng số đều", f"{r['hit_random']:.2%}")
+            st.caption(f"{r['draws_tested']} kỳ, mỗi kỳ chỉ dùng 30 kỳ liền trước. Delta > 0 mới là tốt hơn uniform.")
 
 with tab3:
     st.subheader("Xác suất Jackpot — toán học, không phải dự đoán")

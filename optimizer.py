@@ -347,3 +347,72 @@ def bias_diagnostics(draws):
         "adjacent_overlap_p_value": float(overlap_p),
         "expected_adjacent_overlap": overlap_prob.tolist(),
     }
+
+
+# ---------------- Recent 30 Draws ----------------
+def _recent_tickets(p, n_lines, seed):
+    """Weighted unique tickets; numbers already used are down-weighted."""
+    rng = np.random.default_rng(seed)
+    used, tickets = np.zeros(N_NUMBERS), []
+    while len(tickets) < n_lines:
+        w = p / (1 + 3 * used)
+        t = tuple(sorted(map(int, rng.choice(N_NUMBERS, PICK, replace=False, p=w / w.sum()) + 1)))
+        if t not in tickets:
+            tickets.append(t)
+            used[np.array(t) - 1] += 1
+    return tickets
+
+
+def generate_recent_portfolio(draws, budget=50000, price_per_line=10000, window=30, seed=645):
+    data = _draw_matrix(draws)
+    n_lines = int(budget // price_per_line)
+    if n_lines < 1 or len(data) < window:
+        raise ValueError("Budget or history is too small.")
+    p = _marginal_probabilities(data[-window:], alpha=60.0)
+    tickets = _recent_tickets(p, n_lines, seed + len(data))
+    return pd.DataFrame([{"Vé": i + 1, "Số": " – ".join(f"{n:02d}" for n in t), "Numbers": t}
+                         for i, t in enumerate(tickets)])
+
+
+def recent_window_analysis(draws, window=30, sims=2000, seed=645):
+    """Window vs full history vs uniform, with a fair-draw dispersion test."""
+    data = _draw_matrix(draws)
+    last = data[-window:]
+    count = lambda d: np.bincount(d.ravel(), minlength=46)[1:]
+    numbers = pd.DataFrame({
+        "Số": np.arange(1, 46), "30 kỳ": count(last),
+        "Toàn lịch sử (quy về 30 kỳ)": np.round(count(data) * window / len(data), 2),
+        "Uniform": window * PICK / N_NUMBERS,
+    })
+    stats = lambda d: [100 * np.mean(d % 2 == 1), 100 * np.mean(d <= 22), d.sum(axis=1).mean()]
+    shape = pd.DataFrame({
+        "Chỉ số": ["Tỷ lệ số lẻ (%)", "Tỷ lệ số 01–22 (%)", "Tổng trung bình"],
+        "30 kỳ": np.round(stats(last), 1), "Toàn lịch sử": np.round(stats(data), 1),
+        "Uniform": [51.1, 48.9, 138.0],
+    })
+    rng = np.random.default_rng(seed)
+    observed = float(count(last).std())
+    simulated = [count(np.array([rng.choice(N_NUMBERS, PICK, replace=False) + 1
+                                 for _ in range(window)])).std() for _ in range(sims)]
+    p_value = (1 + sum(s >= observed for s in simulated)) / (1 + sims)
+    return numbers, shape, observed, float(np.mean(simulated)), float(p_value)
+
+
+def recent_window_backtest(draws, window=30, warmup=100, n_lines=5, seed=645):
+    """Walk-forward: draw t is forecast only from draws[t-window:t]."""
+    data = _draw_matrix(draws)
+    if len(data) <= warmup:
+        raise ValueError("Not enough history.")
+    uniform = np.full(N_NUMBERS, PICK / N_NUMBERS)
+    diff, hit_model, hit_random = [], 0, 0
+    for t in range(warmup, len(data)):
+        p = _marginal_probabilities(data[t - window:t], alpha=60.0)
+        actual = set(map(int, data[t]))
+        diff.append(_draw_log_score(data[t], p) - _draw_log_score(data[t], uniform))
+        hit_model += max(len(actual & set(x)) for x in _recent_tickets(p, n_lines, seed + t)) >= 3
+        hit_random += max(len(actual & set(x)) for x in _recent_tickets(uniform, n_lines, seed + t)) >= 3
+    diff = np.array(diff)
+    n = len(diff)
+    se = diff.std(ddof=1) / math.sqrt(n)
+    return {"draws_tested": n, "delta": float(diff.mean()), "z": float(diff.mean() / se),
+            "hit_model": hit_model / n, "hit_random": hit_random / n}
