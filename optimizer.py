@@ -380,14 +380,14 @@ def recent_window_analysis(draws, window=30, sims=2000, seed=645):
     last = data[-window:]
     count = lambda d: np.bincount(d.ravel(), minlength=46)[1:]
     numbers = pd.DataFrame({
-        "Số": np.arange(1, 46), "30 kỳ": count(last),
-        "Toàn lịch sử (quy về 30 kỳ)": np.round(count(data) * window / len(data), 2),
+        "Số": np.arange(1, 46), f"{window} kỳ": count(last),
+        f"Toàn lịch sử (quy về {window} kỳ)": np.round(count(data) * window / len(data), 2),
         "Uniform": window * PICK / N_NUMBERS,
     })
     stats = lambda d: [100 * np.mean(d % 2 == 1), 100 * np.mean(d <= 22), d.sum(axis=1).mean()]
     shape = pd.DataFrame({
         "Chỉ số": ["Tỷ lệ số lẻ (%)", "Tỷ lệ số 01–22 (%)", "Tổng trung bình"],
-        "30 kỳ": np.round(stats(last), 1), "Toàn lịch sử": np.round(stats(data), 1),
+        f"{window} kỳ": np.round(stats(last), 1), "Toàn lịch sử": np.round(stats(data), 1),
         "Uniform": [51.1, 48.9, 138.0],
     })
     rng = np.random.default_rng(seed)
